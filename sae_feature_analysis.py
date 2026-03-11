@@ -1,4 +1,5 @@
 import json
+import os
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -6,9 +7,9 @@ import torch.nn.functional as F
 ACTS_PATH = "activations/gcn_l2_h64_dr0.5_lr0.01_wd0.0005_e200_r0/layer_0_postrelu.pt"
 SAE_PATH  = "saes/gcn_l2_h64_dr0.5_lr0.01_wd0.0005_e200_r0/sae_layer_0_R2_alpha0.0005_lr0.0001_bs256_e1000_r0.pt"
 
-TOPK      = 10
+TOPK      = 100
 THRESHOLD = 1.0
-OUTPUT    = "sae_feature_analysis.json"
+OUTPUT_FILENAME = f"top_{TOPK}_explanation.json"
 
 CORA_CLASS_NAMES = {
     0: "Case_Based",
@@ -62,6 +63,15 @@ def load_labels(device) -> torch.Tensor:
     from torch_geometric.datasets import Planetoid
     dataset = Planetoid(root="data/Planetoid", name="Cora", transform=T.NormalizeFeatures())
     return dataset[0].y.cpu()
+
+
+def output_path_from_sae(sae_path: str) -> str:
+    sae_path_norm = os.path.normpath(sae_path)
+    gnn_name = os.path.basename(os.path.dirname(sae_path_norm)) or "unknown_gnn"
+    sae_name = os.path.splitext(os.path.basename(sae_path_norm))[0]
+    out_dir = os.path.join("features", gnn_name, sae_name)
+    os.makedirs(out_dir, exist_ok=True)
+    return os.path.join(out_dir, OUTPUT_FILENAME)
 
 def analyze_features(
     c:      torch.Tensor,
@@ -170,7 +180,7 @@ def main():
         labels = load_labels(device)
         print(f"Loaded labels: {tuple(labels.shape)}")
     except Exception as e:
-        print(f"[warn] Could not load labels: {e} — class stats skipped")
+        print(f"[warn] Could not load labels: {e} - class stats skipped")
 
     print(f"Loading SAE: {SAE_PATH}")
     d_in = x.shape[1]
@@ -184,7 +194,7 @@ def main():
     recon_mse = float((x_hat - x_cpu).pow(2).sum(dim=1).mean().item())
     print(f"  Reconstruction MSE: {recon_mse:.6f}")
 
-    print(f"Analysing {sae.d_hid} features  (topk={TOPK}, threshold={THRESHOLD}) …")
+    print(f"Analysing {sae.d_hid} features  (topk={TOPK}, threshold={THRESHOLD}) ...")
     features = analyze_features(c, x_cpu, labels)
 
     n_dead  = sum(1 for f in features if f["is_dead"])
@@ -217,11 +227,12 @@ def main():
         "features": features,
     }
 
-    with open(OUTPUT, "w") as f:
+    output_path = output_path_from_sae(SAE_PATH)
+    with open(output_path, "w") as f:
         json.dump(output, f, indent=2)
 
     s = output["summary"]
-    print(f"\n✓ Saved → {OUTPUT}")
+    print(f"\nSaved -> {output_path}")
     print(f"  Features : {sae.d_hid}  |  Dead: {n_dead} ({s['pct_dead']}%)  |  Alive: {n_alive}")
     print(f"  Mean purity    : {s['mean_purity']:.3f}")
     print(f"  Mean sparsity  : {s['mean_sparsity']:.4f}")
@@ -229,4 +240,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-    
